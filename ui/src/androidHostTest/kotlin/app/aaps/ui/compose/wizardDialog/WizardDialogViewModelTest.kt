@@ -2,13 +2,19 @@ package app.aaps.ui.compose.wizardDialog
 
 import androidx.lifecycle.SavedStateHandle
 import app.aaps.core.data.model.BolusWizardData
+import app.aaps.core.data.model.CarbsType
 import app.aaps.core.data.model.GV
+import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.model.SourceSensor
 import app.aaps.core.data.model.TrendArrow
+import app.aaps.core.data.pump.defs.PumpDescription
 import app.aaps.core.data.time.T
+import app.aaps.core.interfaces.aps.AutosensDataStore
+import app.aaps.core.interfaces.aps.IobTotal
 import app.aaps.core.interfaces.automation.Automation
 import app.aaps.core.interfaces.bolus.WizardExecutor
 import app.aaps.core.interfaces.configuration.Config
+import app.aaps.core.interfaces.constraints.Constraint
 import app.aaps.core.interfaces.constraints.ConstraintsChecker
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.insulin.ConcentrationHelper
@@ -20,6 +26,7 @@ import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.core.interfaces.profile.ProfileRepository
 import app.aaps.core.interfaces.profile.ProfileStore
 import app.aaps.core.interfaces.profile.ProfileUtil
+import app.aaps.core.interfaces.pump.PumpWithConcentration
 import app.aaps.core.interfaces.queue.CommandQueue
 import app.aaps.core.interfaces.resources.ResourceHelper
 import app.aaps.core.interfaces.rx.bus.RxBus
@@ -32,6 +39,9 @@ import app.aaps.core.keys.IntKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.objects.runningMode.RunningModeGuard
 import app.aaps.core.objects.wizard.BolusWizard
+import app.aaps.core.ui.CoreUiStrings
+import app.aaps.ui.UiStrings
+import app.aaps.ui.compose.prefill.DialogPrefill
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -56,7 +66,10 @@ import org.mockito.kotlin.any
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
 import org.mockito.kotlin.stub
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -108,6 +121,82 @@ internal class WizardDialogViewModelTest {
             rh, dateUtil, decimalFormatter, aapsLogger, runningModeGuard, automation, wizardExecutor, rxBus,
             CoroutineScope(UnconfinedTestDispatcher()), commandQueue
         )
+    }
+
+    /** The state after a start that has a profile, opened with [json]. */
+    private fun openedWith(json: String): WizardDialogUiState {
+        mainDispatcher.scheduler.advanceUntilIdle()
+        val store = mock<ProfileStore>()
+        whenever(store.getProfileList()).thenReturn(arrayListOf("Day", "Night"))
+        whenever(profileRepository.profile).thenReturn(MutableStateFlow(store))
+        whenever(profileFunction.getUnits()).thenReturn(GlucoseUnit.MGDL)
+        val maxCarbs = mock<Constraint<Int>>()
+        whenever(maxCarbs.value()).thenReturn(60)
+        whenever(constraintChecker.getMaxCarbsAllowed()).thenReturn(maxCarbs)
+        val maxBolus = mock<Constraint<Double>>()
+        whenever(maxBolus.value()).thenReturn(10.0)
+        whenever(constraintChecker.getMaxBolusAllowed()).thenReturn(maxBolus)
+        val pump = mock<PumpWithConcentration>()
+        whenever(pump.pumpDescription).thenReturn(PumpDescription())
+        whenever(activePlugin.activePump).thenReturn(pump)
+        whenever(rh.gs(CoreUiStrings.active)).thenReturn("Active")
+        whenever(rh.gs(CoreUiStrings.boluswizard)).thenReturn("Wizard")
+        whenever(rh.gs(UiStrings.prefill_refused)).thenReturn("refused")
+        whenever(preferences.get(IntKey.OverviewBolusPercentage)).thenReturn(100)
+        whenever(iobCobCalculator.ads).thenReturn(mock<AutosensDataStore>())
+        iobCobCalculator.stub {
+            onBlocking { calculateIobFromBolus() } doReturn IobTotal(0L)
+            onBlocking { calculateIobFromTempBasalsIncludingConvertedExtended() } doReturn IobTotal(0L)
+        }
+        val viewModel = WizardDialogViewModel(
+            SavedStateHandle(mapOf("prefill" to DialogPrefill.encodeForRoute(json))), bolusWizardProvider, constraintChecker, profileFunction, profileUtil,
+            profileRepository, activePlugin, ch, iobCobCalculator, persistenceLayer, preferences, config,
+            rh, dateUtil, decimalFormatter, aapsLogger, runningModeGuard, automation, wizardExecutor, rxBus,
+            CoroutineScope(UnconfinedTestDispatcher()), commandQueue
+        )
+        mainDispatcher.scheduler.advanceUntilIdle()
+        return viewModel.uiState.value
+    }
+
+    @Test
+    fun `a prefill fills the wizard, prepares nothing and keeps the stored switches`() {
+        val state = openedWith(
+            """{"screen":"wizard","carbs":45,"carbsType":"pizza","percentage":90,"correction":-0.3,"carbTime":15,
+            "useTrend":true,"useCob":true,"useTt":false,"profile":"Night","notes":"lunch"}"""
+        )
+
+        assertThat(state.carbs).isEqualTo(45)
+        assertThat(state.carbsType).isEqualTo(CarbsType.PIZZA)
+        assertThat(state.percentage).isEqualTo(90)
+        assertThat(state.directCorrection).isEqualTo(-0.3)
+        assertThat(state.carbTime).isEqualTo(15)
+        assertThat(state.alarmChecked).isTrue()
+        assertThat(state.useTrend).isTrue()
+        assertThat(state.useCOB).isTrue()
+        assertThat(state.useIOB).isTrue()
+        assertThat(state.useTT).isFalse()
+        assertThat(state.profileNames[state.selectedProfileIndex]).isEqualTo("Night")
+        assertThat(state.notes).isEqualTo("lunch")
+        assertThat(state.showNotes).isTrue()
+        verifyNoInteractions(wizardExecutor)
+        verify(preferences, never()).put(any<BooleanNonKey>(), any())
+    }
+
+    @Test
+    fun `a prefill with a value that is not possible here fills nothing`() {
+        listOf(
+            """{"screen":"wizard","carbs":61}""",
+            """{"screen":"wizard","carbs":10,"correction":11}""",
+            """{"screen":"wizard","carbs":10,"profile":"Other"}""",
+            """{"screen":"wizard","carbs":10,"profile":"Active"}""",
+            """{"screen":"insulin","insulin":1}"""
+        ).forEach { assertThat(openedWith(it).carbs).isEqualTo(0) }
+    }
+
+    // The percentage above 100 needs a fresh reading, as the stored one does. There is none in this test.
+    @Test
+    fun `a prefilled percentage above 100 falls back to 100 without fresh data`() {
+        assertThat(openedWith("""{"screen":"wizard","carbs":10,"percentage":120}""").percentage).isEqualTo(100)
     }
 
     // The BG field is sent to the master with the other inputs. Filled once when the wizard opened, it dosed on a BG

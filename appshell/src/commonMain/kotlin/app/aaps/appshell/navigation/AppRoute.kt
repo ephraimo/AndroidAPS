@@ -91,6 +91,22 @@ sealed class AppRoute(val route: String) {
         }
     }
 
+    /** The dialogs filled in by another app. The argument is made by `DialogPrefill.encodeForRoute`. */
+    data object PrefilledCarbsDialog : AppRoute("prefilled_carbs_dialog/{prefill}") {
+
+        fun createRoute(prefill: String) = "prefilled_carbs_dialog/$prefill"
+    }
+
+    data object PrefilledInsulinDialog : AppRoute("prefilled_insulin_dialog/{prefill}") {
+
+        fun createRoute(prefill: String) = "prefilled_insulin_dialog/$prefill"
+    }
+
+    data object PrefilledWizardDialog : AppRoute("prefilled_wizard_dialog/{prefill}") {
+
+        fun createRoute(prefill: String) = "prefilled_wizard_dialog/$prefill"
+    }
+
     data object PluginContent : AppRoute("plugin_content/{pluginIndex}") {
 
         fun createRoute(pluginIndex: Int) = "plugin_content/$pluginIndex"

@@ -1,5 +1,7 @@
 package app.aaps.ui.compose.insulinDialog
 
+import app.aaps.ui.UiStrings
+import app.aaps.ui.compose.prefill.DialogPrefill
 import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.model.ICfg
 import app.aaps.core.data.model.RM
@@ -57,6 +59,7 @@ import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.stub
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 import kotlin.time.Duration.Companion.seconds
 
@@ -123,6 +126,55 @@ internal class InsulinDialogViewModelTest {
     @Test
     fun `the eating soon target is offered to a role that may set one`() {
         assertThat(sut.uiState.value.canSetTempTarget).isTrue()
+    }
+
+    private fun prefill(json: String) {
+        whenever(pump.isInitialized()).thenReturn(true)
+        sut = create()
+        sut.applyPrefill(DialogPrefill.encodeForRoute(json))
+        main.scheduler.advanceUntilIdle()
+    }
+
+    @Test
+    fun `a prefill fills the dialog and prepares nothing`() {
+        prefill("""{"screen":"insulin","insulin":2.5,"eatingSoon":true,"notes":"lunch"}""")
+
+        val state = sut.uiState.value
+        assertThat(state.insulin).isEqualTo(2.5)
+        assertThat(state.eatingSoonTtChecked).isTrue()
+        assertThat(state.recordOnlyChecked).isFalse()
+        assertThat(state.notes).isEqualTo("lunch")
+        assertThat(state.showNotesFromPreferences).isTrue()
+        verifyNoInteractions(batchExecutor)
+    }
+
+    @Test
+    fun `a prefill over the limit fills nothing`() {
+        whenever(rh.gs(InterfacesStrings.bolus)).thenReturn("Bolus")
+        whenever(rh.gs(UiStrings.prefill_refused)).thenReturn("refused")
+        prefill("""{"screen":"insulin","insulin":10.5,"notes":"lunch"}""")
+
+        assertThat(sut.uiState.value.insulin).isEqualTo(0.0)
+        assertThat(sut.uiState.value.notes).isEmpty()
+        verify(rxBus).send(EventShowDialog.Ok(title = "Bolus", message = "refused"))
+    }
+
+    @Test
+    fun `a prefill cannot turn off a forced record-only`() {
+        loop.stub { onBlocking { runningMode() } doReturn RM.Mode.DISCONNECTED_PUMP }
+        prefill("""{"screen":"insulin","insulin":1.0,"recordOnly":false}""")
+
+        assertThat(sut.uiState.value.recordOnlyChecked).isTrue()
+    }
+
+    @Test
+    fun `a prefill is applied once, so it does not overwrite an edit`() {
+        prefill("""{"screen":"insulin","insulin":2.0}""")
+        sut.updateInsulin(1.0)
+        sut.applyPrefill(DialogPrefill.encodeForRoute("""{"screen":"insulin","insulin":2.0}"""))
+        main.scheduler.advanceUntilIdle()
+
+        assertThat(sut.uiState.value.insulin).isEqualTo(1.0)
     }
 
     // A meal assistant may give insulin but not set a temp target; with the switch on, the master refuses the bolus too.

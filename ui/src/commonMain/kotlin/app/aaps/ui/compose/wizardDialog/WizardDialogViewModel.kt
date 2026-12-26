@@ -47,6 +47,8 @@ import app.aaps.core.objects.wizard.BolusWizard
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.clientcontrol.failText
 import app.aaps.core.ui.compose.icons.IcCalculator
+import app.aaps.ui.UiStrings
+import app.aaps.ui.compose.prefill.DialogPrefill
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Assisted
 import dev.zacsweers.metro.AssistedFactory
@@ -253,8 +255,47 @@ class WizardDialogViewModel(
                 forcedRecordOnly = forcedRecordOnly
             )
         }
+        savedStateHandle.get<String>("prefill")?.let { applyPrefill(it) }
 
         recalculate()
+    }
+
+    /** Fills in what another app asked for, or nothing at all when a value is not possible here. */
+    private suspend fun applyPrefill(argument: String) {
+        val prefill = DialogPrefill.parseFromRoute(argument) as? DialogPrefill.Wizard
+        val state = uiState.value
+        val profileIndex = prefill?.profile?.let { state.profileNames.drop(1).indexOf(it) + 1 }
+        if (prefill == null || prefill.carbs > state.maxCarbs || abs(prefill.correction ?: 0.0) > state.maxBolus || profileIndex == 0) {
+            rxBus.send(EventShowDialog.Ok(title = rh.gs(CoreUiStrings.boluswizard), message = rh.gs(UiStrings.prefill_refused)))
+            return
+        }
+        // Above 100% only on fresh data, like the stored percentage
+        val percentage = prefill.percentage?.let { if (it > 100) bolusPercentageFor(it) else it }
+        // The switches are not saved as the user's own choice: only what the user taps is.
+        _uiState.update {
+            val useBg = prefill.useBg ?: it.useBg
+            // COB needs IOB, and the temp target needs the BG, as in the toggle methods
+            val useIOB = prefill.useIob ?: (it.useIOB || prefill.useCob == true)
+            val carbTime = prefill.carbTime ?: it.carbTime
+            it.copy(
+                carbs = prefill.carbs,
+                carbsType = prefill.carbsType ?: it.carbsType,
+                percentage = percentage ?: it.percentage,
+                directCorrection = prefill.correction ?: it.directCorrection,
+                carbTime = carbTime,
+                alarmChecked = prefill.alarm ?: (carbTime > 0),
+                alarmSetByUser = prefill.alarm != null,
+                selectedProfileIndex = profileIndex ?: it.selectedProfileIndex,
+                useBg = useBg,
+                useTT = useBg && (prefill.useTt ?: it.useTT),
+                useTrend = prefill.useTrend ?: it.useTrend,
+                useIOB = useIOB,
+                useCOB = useIOB && (prefill.useCob ?: it.useCOB),
+                notes = prefill.notes ?: it.notes,
+                // The note is saved with the bolus, so it is shown even when the notes field is turned off
+                showNotes = it.showNotes || !prefill.notes.isNullOrBlank()
+            )
+        }
     }
 
     // --- Input update methods ---

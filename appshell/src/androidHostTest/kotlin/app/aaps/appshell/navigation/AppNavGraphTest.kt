@@ -105,6 +105,9 @@ class AppNavGraphTest {
         assertThat(routes).containsAtLeast(
             AppRoute.CarbsDialog.route,
             AppRoute.InsulinDialog.route,
+            AppRoute.PrefilledCarbsDialog.route,
+            AppRoute.PrefilledInsulinDialog.route,
+            AppRoute.PrefilledWizardDialog.route,
             AppRoute.TreatmentDialog.route,
             AppRoute.TempBasalDialog.route,
             AppRoute.ExtendedBolusDialog.route,

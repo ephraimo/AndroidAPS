@@ -29,6 +29,8 @@ import app.aaps.core.keys.BooleanKey
 import app.aaps.core.keys.StringNonKey
 import app.aaps.core.keys.interfaces.ClientRole
 import app.aaps.core.keys.interfaces.Preferences
+import app.aaps.ui.UiStrings
+import app.aaps.ui.compose.prefill.DialogPrefill
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +53,7 @@ import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -137,6 +140,43 @@ internal class CarbsDialogViewModelTest {
 
         assertThat(state.canSetTempTarget).isTrue()
         assertThat(state.hypoTtChecked).isTrue()
+    }
+
+    private fun prefilledWhileLow(json: String): CarbsDialogViewModel = openWhileLow(ClientRole.Admin).also {
+        it.applyPrefill(DialogPrefill.encodeForRoute(json))
+        main.scheduler.advanceUntilIdle()
+    }
+
+    @Test
+    fun `a prefill sets later and extended carbs and prepares nothing`() {
+        val state = prefilledWhileLow("""{"screen":"carbs","carbs":20,"timeOffset":60,"duration":3,"alarm":false,"notes":"fat"}""").uiState.value
+
+        assertThat(state.carbs).isEqualTo(20)
+        assertThat(state.timeOffsetMinutes).isEqualTo(60)
+        assertThat(state.eventTime - state.eventTimeOriginal).isEqualTo(60 * 60_000L)
+        assertThat(state.durationHours).isEqualTo(3)
+        assertThat(state.alarmChecked).isFalse()
+        assertThat(state.notes).isEqualTo("fat")
+        assertThat(state.showNotesFromPreferences).isTrue()
+        verifyNoInteractions(batchExecutor)
+    }
+
+    @Test
+    fun `a prefill keeps the hypo target of a low unless it names another one`() {
+        assertThat(prefilledWhileLow("""{"screen":"carbs","carbs":10}""").uiState.value.hypoTtChecked).isTrue()
+
+        val named = prefilledWhileLow("""{"screen":"carbs","carbs":10,"target":"activity"}""").uiState.value
+        assertThat(named.activityTtChecked).isTrue()
+        assertThat(named.hypoTtChecked).isFalse()
+    }
+
+    @Test
+    fun `a prefill over the limit fills nothing`() {
+        whenever(rh.gs(InterfacesStrings.carbs)).thenReturn("Carbs")
+        whenever(rh.gs(UiStrings.prefill_refused)).thenReturn("refused")
+
+        assertThat(prefilledWhileLow("""{"screen":"carbs","carbs":51,"duration":3}""").uiState.value.durationHours).isEqualTo(0)
+        verify(rxBus).send(EventShowDialog.Ok(title = "Carbs", message = "refused"))
     }
 
     // The carbs for a low are what a meal assistant is for. With the hypo target ticked, the master would refuse both.

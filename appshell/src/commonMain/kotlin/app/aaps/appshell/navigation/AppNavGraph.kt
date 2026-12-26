@@ -344,6 +344,51 @@ fun NavGraphBuilder.appNavGraph(
         )
     }
 
+    composable(
+        route = AppRoute.PrefilledCarbsDialog.route,
+        arguments = listOf(navArgument("prefill") { type = NavType.StringType })
+    ) { backStackEntry ->
+        CarbsDialogScreen(
+            carbsButtonsDef = builtInSearchables.carbsButtons,
+            bgInfoState = graphViewModel.bgInfoState,
+            iobUiState = chipsViewModel.iobUiState,
+            cobUiState = chipsViewModel.cobUiState,
+            onNavigateBack = { navController.safePopBackStack() },
+            onShowDeliveryError = { comment ->
+                onShowDeliveryError(comment, CoreUiStrings.treatmentdeliveryerror)
+            },
+            prefill = backStackEntry.stringArg("prefill")
+        )
+    }
+
+    composable(
+        route = AppRoute.PrefilledInsulinDialog.route,
+        arguments = listOf(navArgument("prefill") { type = NavType.StringType })
+    ) { backStackEntry ->
+        InsulinDialogScreen(
+            insulinButtonsDef = builtInSearchables.insulinButtons,
+            bgInfoState = graphViewModel.bgInfoState,
+            iobUiState = chipsViewModel.iobUiState,
+            cobUiState = chipsViewModel.cobUiState,
+            onNavigateBack = { navController.safePopBackStack() },
+            onShowDeliveryError = { comment ->
+                onShowDeliveryError(comment, CoreUiStrings.treatmentdeliveryerror)
+            },
+            prefill = backStackEntry.stringArg("prefill")
+        )
+    }
+
+    // The wizard's view model reads the argument from its SavedStateHandle
+    composable(
+        route = AppRoute.PrefilledWizardDialog.route,
+        arguments = listOf(navArgument("prefill") { type = NavType.StringType })
+    ) {
+        WizardDialogScreen(
+            wizardSettingsDef = builtInSearchables.wizardSettings,
+            onNavigateBack = { navController.safePopBackStack() }
+        )
+    }
+
     composable(route = AppRoute.TreatmentDialog.route) {
         TreatmentDialogScreen(
             bgInfoState = graphViewModel.bgInfoState,

@@ -84,8 +84,11 @@ fun InsulinDialogScreen(
     iobUiState: StateFlow<IobUiState>,
     cobUiState: StateFlow<CobUiState>,
     onNavigateBack: () -> Unit,
-    onShowDeliveryError: (String) -> Unit
+    onShowDeliveryError: (String) -> Unit,
+    prefill: String? = null
 ) {
+    LaunchedEffect(prefill) { prefill?.let { viewModel.applyPrefill(it) } }
+
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val bgInfo by bgInfoState.collectAsStateWithLifecycle()
     val iob by iobUiState.collectAsStateWithLifecycle()

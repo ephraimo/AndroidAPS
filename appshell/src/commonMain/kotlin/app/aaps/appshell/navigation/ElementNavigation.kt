@@ -14,6 +14,7 @@ import app.aaps.core.keys.StringKey
 import app.aaps.core.ui.compose.ScreenMode
 import app.aaps.core.ui.compose.navigation.NavigationRequest
 import app.aaps.core.ui.search.SearchableItem
+import app.aaps.ui.compose.prefill.DialogPrefill
 import app.aaps.ui.compose.careDialog.CareportalEventType
 import app.aaps.ui.compose.fillDialog.FillPreselect
 import app.aaps.ui.compose.main.MainViewModel
@@ -99,6 +100,29 @@ class ElementNavigator(
                 go(mode)
             }
         }
+    }
+
+    /**
+     * Opens the wizard, the carbs or the insulin dialog with the values another app asked for, behind the same
+     * protection as the buttons in AAPS. A second request replaces the first one's dialog.
+     *
+     * @return false when the request is not valid and nothing was opened
+     */
+    fun openPrefilled(json: String): Boolean {
+        val argument = DialogPrefill.encodeForRoute(json)
+        val (element, route) = when (DialogPrefill.parse(json)) {
+            is DialogPrefill.Wizard  -> ElementType.BOLUS_WIZARD to AppRoute.PrefilledWizardDialog.createRoute(argument)
+            is DialogPrefill.Carbs   -> ElementType.CARBS to AppRoute.PrefilledCarbsDialog.createRoute(argument)
+            is DialogPrefill.Insulin -> ElementType.INSULIN to AppRoute.PrefilledInsulinDialog.createRoute(argument)
+            null                     -> return false
+        }
+        guarded(element.protection) {
+            val shown = navController.currentDestination?.route
+            if (shown == AppRoute.PrefilledWizardDialog.route || shown == AppRoute.PrefilledCarbsDialog.route || shown == AppRoute.PrefilledInsulinDialog.route)
+                navController.popBackStack()
+            navController.navigate(route)
+        }
+        return true
     }
 
     /** Runs [action] once the protection level is granted, or straight away when none is needed. */
