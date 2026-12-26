@@ -70,6 +70,33 @@ internal class DialogPrefillTest {
     }
 
     @Test
+    fun `a request opens the wizard behind the carbs that come later`() {
+        val wizard = """{"screen":"wizard","carbs":45}"""
+        val carbs = """{"screen":"carbs","carbs":20,"timeOffset":60}"""
+
+        assertThat(DialogPrefill.parseRequest(carbs)).containsExactly(DialogPrefill.Carbs(carbs = 20, timeOffset = 60) to carbs)
+        assertThat(DialogPrefill.parseRequest("[$wizard,$carbs]")).containsExactly(
+            DialogPrefill.Wizard(carbs = 45) to wizard,
+            DialogPrefill.Carbs(carbs = 20, timeOffset = 60) to carbs
+        ).inOrder()
+    }
+
+    @Test
+    fun `other lists are refused`() {
+        val wizard = """{"screen":"wizard","carbs":45}"""
+        val carbs = """{"screen":"carbs","carbs":20,"timeOffset":60}"""
+
+        listOf(
+            "[]", "[$wizard]", "[$carbs,$wizard]", "[$wizard,$wizard]", "[$wizard,$carbs,$carbs]", "[[$wizard],$carbs]",
+            """[$wizard,{"screen":"carbs","carbs":20}]""",
+            """[$wizard,{"screen":"carbs","carbs":20,"timeOffset":0}]""",
+            """[$wizard,{"screen":"carbs","carbs":20,"timeOffset":60,"target":"hypo"}]""",
+            """[$wizard,{"screen":"carbs","carbs":0,"timeOffset":60}]""",
+            """[$wizard,{"screen":"insulin","insulin":1}]"""
+        ).forEach { assertThat(DialogPrefill.parseRequest(it)).isNull() }
+    }
+
+    @Test
     fun `a broken route argument is refused`() {
         assertThat(DialogPrefill.parseFromRoute("%%%")).isNull()
     }

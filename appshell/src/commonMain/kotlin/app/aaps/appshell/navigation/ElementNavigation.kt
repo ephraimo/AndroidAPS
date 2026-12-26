@@ -21,6 +21,8 @@ import app.aaps.ui.compose.main.MainViewModel
 import app.aaps.ui.compose.quickLaunch.QuickLaunchAction
 import app.aaps.ui.search.SearchIndexEntry
 
+private val PREFILLED_ROUTES = listOf(AppRoute.PrefilledWizardDialog.route, AppRoute.PrefilledCarbsDialog.route, AppRoute.PrefilledInsulinDialog.route)
+
 /**
  * Where a tap in the drawer, the toolbar or a search result actually goes.
  *
@@ -104,23 +106,23 @@ class ElementNavigator(
 
     /**
      * Opens the wizard, the carbs or the insulin dialog with the values another app asked for, behind the same
-     * protection as the buttons in AAPS. A second request replaces the first one's dialog.
+     * protection as the buttons in AAPS. A second request replaces the dialogs of the first one.
      *
      * @return false when the request is not valid and nothing was opened
      */
     fun openPrefilled(json: String): Boolean {
-        val argument = DialogPrefill.encodeForRoute(json)
-        val (element, route) = when (DialogPrefill.parse(json)) {
-            is DialogPrefill.Wizard  -> ElementType.BOLUS_WIZARD to AppRoute.PrefilledWizardDialog.createRoute(argument)
-            is DialogPrefill.Carbs   -> ElementType.CARBS to AppRoute.PrefilledCarbsDialog.createRoute(argument)
-            is DialogPrefill.Insulin -> ElementType.INSULIN to AppRoute.PrefilledInsulinDialog.createRoute(argument)
-            null                     -> return false
+        val screens = DialogPrefill.parseRequest(json) ?: return false
+        val routes = screens.map { (prefill, screenJson) ->
+            val argument = DialogPrefill.encodeForRoute(screenJson)
+            when (prefill) {
+                is DialogPrefill.Wizard  -> ElementType.BOLUS_WIZARD to AppRoute.PrefilledWizardDialog.createRoute(argument)
+                is DialogPrefill.Carbs   -> ElementType.CARBS to AppRoute.PrefilledCarbsDialog.createRoute(argument)
+                is DialogPrefill.Insulin -> ElementType.INSULIN to AppRoute.PrefilledInsulinDialog.createRoute(argument)
+            }
         }
-        guarded(element.protection) {
-            val shown = navController.currentDestination?.route
-            if (shown == AppRoute.PrefilledWizardDialog.route || shown == AppRoute.PrefilledCarbsDialog.route || shown == AppRoute.PrefilledInsulinDialog.route)
-                navController.popBackStack()
-            navController.navigate(route)
+        guarded(routes.maxOf { (element, _) -> element.protection }) {
+            while (navController.currentDestination?.route in PREFILLED_ROUTES && navController.popBackStack()) Unit
+            routes.forEach { (_, route) -> navController.navigate(route) }
         }
         return true
     }

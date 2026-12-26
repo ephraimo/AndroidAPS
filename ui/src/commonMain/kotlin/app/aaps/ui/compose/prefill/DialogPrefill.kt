@@ -5,6 +5,8 @@ import app.aaps.core.data.model.CarbsType
 import app.aaps.core.interfaces.utils.HardLimits
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -77,13 +79,35 @@ sealed interface DialogPrefill {
         private const val MAX_MINUTES = 12 * 60
         private const val MAX_CARB_TIME = 60
 
-        fun parse(json: String): DialogPrefill? {
-            if (json.length > MAX_LENGTH) return null
-            val document = try {
-                Json.parseToJsonElement(json) as? JsonObject
+        /**
+         * The dialogs of a request, the one at the back first, each with the JSON for its own route.
+         *
+         * A request is one dialog, or a list of the wizard and the carbs that come later than its bolus. The carbs
+         * are in front: they are stored at once, while the bolus keeps AAPS busy. They must start later, and may not
+         * set a target, because the wizard behind them would count both and give another dose than was suggested.
+         */
+        fun parseRequest(json: String): List<Pair<DialogPrefill, String>>? {
+            val document = element(json) ?: return null
+            val screens = (document as? JsonArray ?: listOf(document)).map { (parse(it) ?: return null) to it.toString() }
+            if (document !is JsonArray) return screens
+            val carbs = screens.getOrNull(1)?.first as? Carbs
+            return screens.takeIf {
+                it.size == 2 && it[0].first is Wizard && carbs != null && (carbs.timeOffset ?: 0) > 0 && carbs.target == null
+            }
+        }
+
+        fun parse(json: String): DialogPrefill? = element(json)?.let { parse(it) }
+
+        private fun element(json: String): JsonElement? =
+            if (json.length > MAX_LENGTH) null
+            else try {
+                Json.parseToJsonElement(json)
             } catch (_: SerializationException) {
                 null
-            } ?: return null
+            }
+
+        private fun parse(element: JsonElement): DialogPrefill? {
+            val document = element as? JsonObject ?: return null
             return try {
                 val fields = Fields(document)
                 val prefill = when (fields.string("screen")) {
