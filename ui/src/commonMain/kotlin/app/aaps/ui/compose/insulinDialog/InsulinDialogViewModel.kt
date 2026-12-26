@@ -40,12 +40,15 @@ import app.aaps.core.keys.DoubleKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.objects.runningMode.PumpCommandGate
 import app.aaps.core.ui.clientcontrol.failText
+import app.aaps.ui.UiStrings
+import app.aaps.ui.compose.prefill.DialogPrefill
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.binding
 import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -113,6 +116,11 @@ class InsulinDialogViewModel(
     )
     val sideEffect: SharedFlow<SideEffect> = _sideEffect.asSharedFlow()
 
+    /** Sets the record-only switch from the running mode when it ends. */
+    private val runningModeCheck: Job
+
+    private var prefilled = false
+
     init {
         val now = dateUtil.now()
         val pump = activePlugin.activePump
@@ -157,7 +165,7 @@ class InsulinDialogViewModel(
                 forcedRecordOnly = initialForcedRecordOnly
             )
         }
-        viewModelScope.launch {
+        runningModeCheck = viewModelScope.launch {
             val runningIcfg = getRunningIcfg()
             val mode = loop.runningMode()
             val cantDeliverBolus = PumpCommandGate.check(mode, PumpCommandGate.CommandKind.BOLUS) is PumpCommandGate.Decision.Reject
@@ -178,6 +186,42 @@ class InsulinDialogViewModel(
     }
 
     private suspend fun getRunningIcfg() = profileFunction.getRunningOrRequestedICfg()
+
+    /**
+     * Fills in what another app asked for, once, or nothing at all when a value is not possible here.
+     * After the running mode check, which sets the record-only switch: a forced record-only stays on.
+     */
+    fun applyPrefill(argument: String) {
+        if (prefilled) return
+        prefilled = true
+        viewModelScope.launch {
+            runningModeCheck.join()
+            val prefill = DialogPrefill.parseFromRoute(argument) as? DialogPrefill.Insulin
+            val state = uiState.value
+            val insulinType = prefill?.insulinType?.let { name -> state.insulins.find { it.insulinLabel == name } }
+            if (prefill == null || prefill.insulin > state.maxInsulin ||
+                (prefill.insulinType != null && insulinType == null) ||
+                (prefill.eatingSoon && !state.canSetTempTarget)
+            ) {
+                rxBus.send(EventShowDialog.Ok(title = rh.gs(InterfacesStrings.bolus), message = rh.gs(UiStrings.prefill_refused)))
+                return@launch
+            }
+            _uiState.update {
+                val offset = prefill.timeOffset ?: 0
+                it.copy(
+                    insulin = prefill.insulin,
+                    eatingSoonTtChecked = prefill.eatingSoon,
+                    recordOnlyChecked = it.recordOnlyChecked || prefill.recordOnly,
+                    timeOffsetMinutes = offset,
+                    eventTime = it.eventTimeOriginal + offset * 60_000L,
+                    selectedIcfg = insulinType ?: it.selectedIcfg,
+                    notes = prefill.notes ?: "",
+                    // The note is saved with the bolus, so it is shown even when the notes field is turned off
+                    showNotesFromPreferences = it.showNotesFromPreferences || !prefill.notes.isNullOrBlank()
+                )
+            }
+        }
+    }
 
     fun refreshInsulinButtons() {
         _uiState.update {

@@ -407,4 +407,5 @@
     <string name="insulin_now_removes" comment="Read by a screen reader for the insulin-now chip: the last loop run wants less insulin than the profile gives.">Loop removes insulin</string>
     <string name="insulin_now_no_change" comment="Read by a screen reader for the insulin-now chip: the last loop run wants no change to the insulin of the profile.">No change to insulin</string>
 
+    <string name="prefill_refused">The suggested values cannot be used, so nothing was filled in.</string>
 </resources>

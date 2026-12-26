@@ -236,6 +236,25 @@ class ComposeMainActivity : MetroAppCompatActivity() {
     private val _autoShowNotifications = mutableStateOf(false)
     private val disposable = CompositeDisposable()
 
+    /** A dialog another app asked for, waiting until the app is unlocked and its screens exist. */
+    private val prefillRequest = mutableStateOf<String?>(null)
+
+    private fun takePrefillRequest(intent: Intent?) {
+        if (intent?.action != ACTION_OPEN_PREFILLED) return
+        // Opened again from the recent apps, Android repeats the old intent: a meal from hours ago
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        if (!PrefillCaller.isTrusted(intent, packageManager)) {
+            aapsLogger.warn(LTag.CORE, "Refused to open a filled in dialog for an unknown app")
+            return
+        }
+        prefillRequest.value = intent.getStringExtra(EXTRA_PREFILL) ?: ""
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        takePrefillRequest(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         if (AndroidStorage.failure != null) {
             // The settings cannot be opened, and AAPS is not started. This activity is not injected then (see
@@ -298,6 +317,8 @@ class ComposeMainActivity : MetroAppCompatActivity() {
         }
 
         observePreferences()
+        // A recreate keeps the intent, which was handled the first time
+        if (savedInstanceState == null) takePrefillRequest(intent)
 
         setContent {
             MainContent()
@@ -468,6 +489,7 @@ class ComposeMainActivity : MetroAppCompatActivity() {
             onRefused = { finish() }
         ) {
             AppNavHost(navController)
+            OpenPrefillRequest(navController)
         }
     }
 
@@ -592,6 +614,18 @@ class ComposeMainActivity : MetroAppCompatActivity() {
     }
 
 
+    @Composable
+    private fun OpenPrefillRequest(navController: NavHostController) {
+        val request = prefillRequest.value
+        val unlocked = appLock.value == AppLockState.OPEN
+        LaunchedEffect(request, unlocked) {
+            if (request == null || !unlocked) return@LaunchedEffect
+            prefillRequest.value = null
+            if (!navigator(navController).openPrefilled(request))
+                rxBus.send(EventShowDialog.Ok(title = rh.gs(CoreUiR.string.boluswizard), message = rh.gs(app.aaps.ui.R.string.prefill_refused)))
+        }
+    }
+
     private var isProtectionCheckActive = false
 
     /** Starts covered, so nothing is readable in the frames before the first check. */
@@ -642,6 +676,10 @@ class ComposeMainActivity : MetroAppCompatActivity() {
 
         /** The language this screen was shown in, to notice a recreate in another one (see onCreate). */
         const val STATE_LANGUAGE = "appLanguage"
+
+        /** Opens the wizard, the carbs or the insulin dialog with the values in [EXTRA_PREFILL], see `DialogPrefill`. Nothing is delivered. */
+        const val ACTION_OPEN_PREFILLED = "app.aaps.action.OPEN_PREFILLED"
+        const val EXTRA_PREFILL = "prefill"
     }
 
     override fun onDestroy() {

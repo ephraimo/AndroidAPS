@@ -33,12 +33,15 @@ import app.aaps.core.keys.BooleanKey
 import app.aaps.core.keys.IntKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.ui.clientcontrol.failText
+import app.aaps.ui.UiStrings
+import app.aaps.ui.compose.prefill.DialogPrefill
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.binding
 import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -94,8 +97,44 @@ class CarbsDialogViewModel(
     )
     val sideEffect: SharedFlow<SideEffect> = _sideEffect.asSharedFlow()
 
-    init {
-        viewModelScope.launch { initialize() }
+    private val initializing: Job = viewModelScope.launch { initialize() }
+
+    private var prefilled = false
+
+    /** Fills in what another app asked for, once, or nothing at all when a value is not possible here. */
+    fun applyPrefill(argument: String) {
+        if (prefilled) return
+        prefilled = true
+        viewModelScope.launch {
+            // It builds a new state, which would drop what this sets
+            initializing.join()
+            val prefill = DialogPrefill.parseFromRoute(argument) as? DialogPrefill.Carbs
+            val state = uiState.value
+            if (prefill == null || prefill.carbs > state.maxCarbs || (prefill.target != null && !state.canSetTempTarget)) {
+                rxBus.send(EventShowDialog.Ok(title = rh.gs(InterfacesStrings.carbs), message = rh.gs(UiStrings.prefill_refused)))
+                return@launch
+            }
+            _uiState.update {
+                val offset = prefill.timeOffset ?: 0
+                it.copy(
+                    carbs = prefill.carbs,
+                    timeOffsetMinutes = offset,
+                    eventTime = it.eventTimeOriginal + offset * 60_000L,
+                    durationHours = prefill.duration ?: 0,
+                    alarmChecked = prefill.alarm ?: (offset > 0),
+                    alarmSetByUser = prefill.alarm != null,
+                    notes = prefill.notes ?: "",
+                    // The note is saved with the carbs, so it is shown even when the notes field is turned off
+                    showNotesFromPreferences = it.showNotesFromPreferences || !prefill.notes.isNullOrBlank()
+                )
+            }
+            when (prefill.target) {
+                DialogPrefill.Target.HYPO        -> updateHypoTt(true)
+                DialogPrefill.Target.EATING_SOON -> updateEatingSoonTt(true)
+                DialogPrefill.Target.ACTIVITY    -> updateActivityTt(true)
+                null                             -> Unit
+            }
+        }
     }
 
     private suspend fun initialize() {

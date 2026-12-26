@@ -32,6 +32,11 @@
     <!-- To receive data from Aidex -->
     <uses-permission android:name="com.microtechmd.cgms.aidex.permissions.RECEIVE_BG_ESTIMATE" />
 
+    <!-- To check the signature of the app that opens dialogs filled in, see PrefillCaller -->
+    <queries>
+        <package android:name="io.github.aapswizard.link" />
+    </queries>
+
     <application
         android:name="app.aaps.MainApp"
         android:allowBackup="false"
@@ -76,6 +81,12 @@
                 <action android:name="android.intent.action.MAIN" />
 
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Another app opens the wizard, the carbs or the insulin dialog filled in. The user still confirms there. -->
+            <intent-filter>
+                <action android:name="app.aaps.action.OPEN_PREFILLED" />
+
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
 
